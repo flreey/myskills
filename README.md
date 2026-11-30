@@ -163,7 +163,8 @@ cp -R prompt-builder ~/.claude/skills/   # 或 ~/.codex/skills/
 | 平台 | 个人路径 | 项目路径 | 配置文件 |
 | --- | --- | --- | --- |
 | Claude Code | `~/.claude/skills/<name>/` | `.claude/skills/<name>/` | `~/.claude/CLAUDE.md` |
-| Codex CLI | `~/.codex/skills/<name>/` | `.codex/skills/<name>/` 或 `.agents/skills/<name>/` | `~/.codex/AGENTS.md` |
+| Codex CLI | `~/.agents/skills/<name>/` 或 `~/.codex/skills/<name>/` | `.codex/skills/<name>/` 或 `.agents/skills/<name>/` | `~/.codex/AGENTS.md` |
+| Gemini（Antigravity） | `~/.gemini/config/skills/<name>/`（建议软链到 `~/.agents/skills`） | `.agents/skills/<name>/` | `~/.gemini/GEMINI.md` |
 
 ## 目录结构约定
 
