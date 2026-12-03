@@ -23,6 +23,7 @@
 | 客服电话 | 沿用共享主体的电话（向导预填）；「Show phone number on receipts and invoices」关闭（ToHD） |
 | 账单显示名 | 域名大写，例如 `TOHD.VIDEO`、`MISSEDBYAI.COM`（≤22 字符）；缩写（2–10 字符）用站名大写，如 `MISSEDBYAI`；站名超过 10 字符时去掉元音缩短（RemoveVocals → `RMVOCALS`），AI 直接填好保存。SFXMint 现在是 `SFXMINT`，属于旧值 |
 | 品牌 | Settings → Branding（测试和正式共用）：图标用站点 `public/favicon.svg` 转 512px PNG（`magick -background none -density 600 favicon.svg -resize 512x512 icon.png`），品牌色和强调色都用站点按钮色（`theme.css` 的 `--action`，没有就用 `site.config.ts` 的 `theme.accent`），点 Save changes。AI 直接做 |
+| 后台时区 | **`Asia/Hong_Kong`（UTC+8）**：Settings → Account details → Time zone 选 `Asia - Hong Kong` 并点 Save（新建子账号默认常为 `Etc/UTC`，必须统一改到 UTC+8，与香港主体和 `balance` 看板自然日口径对齐）。AI 直接做 |
 | Radar | Radar Lite（免费档），付费档要问站长 |
 | Stripe Climate | 不开 |
 | Stripe Tax 订阅 / Tax Complete | 不订；激活向导的 Tax 一步选 Skip for now |
