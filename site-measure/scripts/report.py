@@ -179,6 +179,47 @@ def render(report):
         lines.append("Daily (" + report["range"]["timezone"] + "): date  pageviews  visits")
         for row in report["daily"]:
             lines.append("  " + row["date"] + "  " + str(row["pageviews"]).rjust(9) + "  " + str(row["visits"]).rjust(6))
+    sig = report.get("pvuv_signals")
+    if isinstance(sig, dict):
+        period = sig.get("period") or "7d"
+        q = sig.get("quality")
+        if isinstance(q, dict):
+            lines.append("")
+            lines.append(
+                "Traffic quality (PVUV " + period + "): clean " + str(q.get("clean", 0))
+                + " | suspect " + str(q.get("suspect", 0))
+                + " | bot " + str(q.get("bot", 0))
+                + " | crawler " + str(q.get("crawler", 0))
+                + " | invalid " + "{:.1%}".format(float(q.get("invalid_share") or 0.0))
+            )
+        al = sig.get("alerts") or []
+        if al:
+            lines.append("PVUV alerts (" + period + "):")
+            for item in al:
+                lines.append("  [" + str(item.get("severity") or "warning") + "] " + str(item.get("title") or "") + ": " + str(item.get("detail") or ""))
+        cats = sig.get("bot_categories") or []
+        if cats:
+            lines.append("")
+            lines.append("Crawler categories (" + period + "):")
+            for c in cats:
+                lines.append("  " + str(c.get("pv", 0)).rjust(7) + "  " + str(c.get("category") or ""))
+        ed = sig.get("edge")
+        if isinstance(ed, dict):
+            lines.append("")
+            if ed.get("available"):
+                top_ua = ", ".join(a["user_agent"][:40] + "(" + str(a["requests"]) + ")" for a in (ed.get("top_agents") or [])[:5])
+                first_d, last_d = ed.get("first_day"), ed.get("last_day")
+                span = ""
+                if first_d and last_d:
+                    span = " [" + (first_d if first_d == last_d else first_d + ".." + last_d) + "]"
+                lines.append(
+                    "Cloudflare edge (PVUV " + period + span + "): html " + str(ed.get("html_requests", 0))
+                    + " vs browser pv " + str(ed.get("pv", 0))
+                    + " | gap " + str(ed.get("gap", 0))
+                    + (" | top UA: " + top_ua if top_ua else "")
+                )
+            else:
+                lines.append("Cloudflare edge (PVUV " + period + "): pending first daily pull")
     return "\n".join(lines)
 
 
@@ -198,7 +239,25 @@ def _local_day_buckets(start_ms, end_ms, zone):
     return buckets
 
 
-def build_pvuv_report(client, website, start_ms, end_ms, limit=10, daily=False, tz_name="UTC"):
+def _rolling_pvuv_period(start_ms, end_ms, now_ms=None):
+    """Map a rolling report window ending near 'now' to an exact PVUV REST period, else None."""
+    if now_ms is None:
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    if abs(now_ms - end_ms) > 5 * 60 * 1000:
+        return None
+    days_span = (end_ms - start_ms) / DAY_MS
+    if 0.85 <= days_span <= 1.15:
+        return "24h"
+    if 6.85 <= days_span <= 7.15:
+        return "7d"
+    if 29.85 <= days_span <= 30.15:
+        return "30d"
+    if 89.85 <= days_span <= 90.15:
+        return "90d"
+    return None
+
+
+def build_pvuv_report(client, website, start_ms, end_ms, limit=10, daily=False, tz_name="UTC", now_ms=None, include_signals=True):
     zone = ZoneInfo(tz_name)
     site_id = website["id"]
 
@@ -331,6 +390,15 @@ def build_pvuv_report(client, website, start_ms, end_ms, limit=10, daily=False, 
             report["top"][key] = []
         if daily:
             report["daily"] = []
+    if include_signals and hasattr(client, "site_signals"):
+        period = _rolling_pvuv_period(start_ms, end_ms, now_ms=now_ms)
+        if period:
+            try:
+                sig = client.site_signals(site_id, period=period, include_quality=True, limit=limit)
+            except Exception:  # noqa: BLE001 - enrichment must never break SQL report
+                sig = None
+            if sig:
+                report["pvuv_signals"] = sig
     return report
 
 
@@ -375,7 +443,10 @@ def main():
             else:
                 website = client.find_site(args.domain)
             if website:
-                report = build_pvuv_report(client, website, start_ms, end_ms, max(1, args.limit), args.daily, args.timezone)
+                report = build_pvuv_report(
+                    client, website, start_ms, end_ms, max(1, args.limit), args.daily, args.timezone,
+                    include_signals=not (args.start or args.end),
+                )
             elif args.backend == "pvuv":
                 raise ValueError("No PVUV site for " + (args.website_id or args.domain))
         if report is None:

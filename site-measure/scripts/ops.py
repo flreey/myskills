@@ -202,6 +202,21 @@ class HybridAnalyticsSource:
     def day(self, website_id, start_ms, end_ms):
         return self._owners[website_id].day(website_id, start_ms, end_ms)
 
+    def site_signals(self, website_id, period="7d", include_quality=False, include_bot_categories=False, include_edge=True):
+        owner = self._owners.get(website_id)
+        fn = getattr(owner, "site_signals", None)
+        return fn(website_id, period=period, include_quality=include_quality, include_bot_categories=include_bot_categories, include_edge=include_edge) if fn else None
+
+    def site_signals_for_domain(self, domain, period="7d", include_quality=False, include_bot_categories=False, include_edge=True):
+        # PVUV-only lookup: never wake or hit legacy Umami for archived/unmigrated domains.
+        return self._pvuv.site_signals_for_domain(
+            domain,
+            period=period,
+            include_quality=include_quality,
+            include_bot_categories=include_bot_categories,
+            include_edge=include_edge,
+        )
+
 
 def _load_legacy_umami():
     spec = importlib.util.spec_from_file_location("site_measure_report", HERE / "report.py")
@@ -209,6 +224,20 @@ def _load_legacy_umami():
     spec.loader.exec_module(module)
     tool = module.load_tool()
     return UmamiSource(tool.Umami(), tool, module)
+
+
+def load_pvuv_only():
+    """Return PvuvSource when PVUV is enabled & configured, else None. Never wakes legacy Umami."""
+    backend = os.environ.get("SITE_MEASURE_BACKEND", "auto").lower()
+    pvuv_path = HERE / "pvuv_client.py"
+    if backend == "umami" or not pvuv_path.is_file():
+        return None
+    pspec = importlib.util.spec_from_file_location("site_measure_pvuv", pvuv_path)
+    pmodule = importlib.util.module_from_spec(pspec)
+    pspec.loader.exec_module(pmodule)
+    if pmodule.pvuv_configured():
+        return pmodule.PvuvSource()
+    return None
 
 
 def load_umami():
@@ -376,6 +405,7 @@ class Sources:
         creds = credentials(root)
         self.factories = factories or {
             "umami": load_umami,
+            "pvuv": load_pvuv_only,
             "gsc": lambda: SearchConsole(),
             "bing": (lambda: Bing(creds["bing"])) if creds["bing"] else None,
             "cloudflare": (lambda: Cloudflare(creds["cloudflare"])) if creds["cloudflare"] else None,
@@ -745,11 +775,51 @@ def due_experiments(root, today):
     return running, [i for i in running if i.get("review") and i["review"] <= today.isoformat()]
 
 
-def weekly(root, portfolio, end=None, checks=None):
-    end = end or (datetime.now(timezone.utc).date() - timedelta(days=1))
+def _pvuv_signals_for(analytics, domain, period="7d", include_quality=False, include_edge=True):
+    if not analytics:
+        return None
+    fn = getattr(analytics, "site_signals_for_domain", None)
+    if fn is None:
+        return None
+    try:
+        return fn(domain, period=period, include_quality=include_quality, include_bot_categories=False, include_edge=include_edge)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _pvuv_source_from(sources):
+    """Resolve a PVUV-capable source for weekly() without ever waking legacy Umami."""
+    if not sources:
+        return None
+    factories = getattr(sources, "factories", None)
+    if isinstance(factories, dict):
+        if "pvuv" in factories:
+            return sources.get("pvuv")
+        if factories.get("umami") is load_umami:
+            return load_pvuv_only()
+        return sources.get("umami")
+    if isinstance(sources, dict):
+        return sources.get("pvuv") or sources.get("umami")
+    return None
+
+
+def weekly(root, portfolio, end=None, checks=None, sources=None):
+    today_utc = datetime.now(timezone.utc).date()
+    default_end = today_utc - timedelta(days=1)
+    is_current_default = end is None or end == default_end
+    end = end or default_end
     con = db(root)
     plan_types = plans()
-    sites = [site_week(con, s, site_spec(s), portfolio["thresholds"], end, plan_types) for s in portfolio["sites"]]
+    # Rolling PVUV REST signals always end at "now"; attach only for the current default weekly report.
+    analytics = _pvuv_source_from(sources) if (sources and is_current_default) else None
+    sites = []
+    for s in portfolio["sites"]:
+        row = site_week(con, s, site_spec(s), portfolio["thresholds"], end, plan_types)
+        sig = _pvuv_signals_for(analytics, s["domain"], period="7d", include_quality=True, include_edge=True)
+        if sig:
+            sig["fetched_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            row["pvuv_signals"] = sig
+        sites.append(row)
     if checks is None:
         checks = [dict(zip(("site", "source", "item", "status", "detail"), r))
                   for r in con.execute("SELECT site, source, item, status, detail FROM checks")]
@@ -813,6 +883,36 @@ def render_weekly(report):
                    + "、拿走率 " + pct(r["takeaway"]) + "、每访客访问 " + ("-" if r["return"] is None else str(r["return"])))
         if s["cf"]["requests"]:
             out.append("- Cloudflare：请求 " + num(s["cf"]["requests"]) + "，5xx " + num(s["cf"]["5xx"]))
+        sig = s.get("pvuv_signals")
+        if isinstance(sig, dict):
+            parts = []
+            q = sig.get("quality")
+            if isinstance(q, dict) and (q.get("bot") or q.get("crawler") or q.get("suspect")):
+                parts.append(
+                    "无效占比 " + pct(q.get("invalid_share"))
+                    + "（suspect " + str(q.get("suspect", 0))
+                    + " / bot " + str(q.get("bot", 0))
+                    + " / crawler " + str(q.get("crawler", 0)) + "）"
+                )
+            al = sig.get("alerts") or []
+            if al:
+                parts.append("告警 " + "；".join("[" + str(a.get("severity") or "warn") + "] " + str(a.get("title") or "") for a in al[:3]))
+            ed = sig.get("edge")
+            if isinstance(ed, dict) and ed.get("available"):
+                top_ua = ", ".join(a["user_agent"][:32] + "(" + str(a["requests"]) + ")" for a in (ed.get("top_agents") or [])[:3])
+                first_d, last_d = ed.get("first_day"), ed.get("last_day")
+                span = ""
+                if first_d and last_d:
+                    span = " [" + (first_d if first_d == last_d else first_d + ".." + last_d) + "]"
+                parts.append(
+                    "CF 边缘 HTML" + span + " " + str(ed.get("html_requests", 0))
+                    + " vs 浏览器 " + str(ed.get("pv", 0))
+                    + "（差值 " + str(ed.get("gap", 0)) + "）"
+                    + (("，Top UA: " + top_ua) if top_ua else "")
+                )
+            if parts:
+                tag = "近 7 天滚动" + ((" @ " + sig["fetched_at"]) if sig.get("fetched_at") else "")
+                out.append("- PVUV 质量/边缘（" + tag + "）：" + "；".join(parts))
         out.append("- 卡在：" + s["bottleneck"][0] + "（" + s["bottleneck"][1] + "）")
         if s["suggest"]:
             out.append("- 阶段建议：→ " + STAGES[s["suggest"][0]] + "（" + s["suggest"][1] + "），由站长确认后改 portfolio.json")
@@ -852,6 +952,12 @@ def guard(root, portfolio, sources, today=None):
         errors = total(con, domain, "cloudflare", "5xx", yesterday, yesterday)
         if req >= GUARD["error_min_requests"] and errors / req > GUARD["error_5xx_share"]:
             alerts.append(domain + "：昨天 5xx 占 " + pct(errors / req) + "（" + num(errors) + "/" + num(req) + "）")
+        sig = _pvuv_signals_for(sources.get("umami") if sources else None, domain, period="24h", include_quality=False, include_edge=False)
+        if isinstance(sig, dict):
+            for item in sig.get("alerts") or []:
+                sev = str(item.get("severity") or "").lower()
+                if sev in ("critical", "high", "error"):
+                    alerts.append(domain + "：PVUV 告警 [" + sev + "] " + str(item.get("title") or "") + " — " + str(item.get("detail") or ""))
     con.close()
     for r in check(root, portfolio, sources, today=today):
         if r["status"] == "fail" and r["previous"] in ("ok", "warn"):
@@ -1045,7 +1151,7 @@ def main():
         portfolio = load_portfolio(root)
         if args.command == "weekly":
             end = date.fromisoformat(args.date) if args.date else None
-            report = weekly(root, portfolio, end)
+            report = weekly(root, portfolio, end, sources=Sources(root))
             text = json.dumps(report, ensure_ascii=False, indent=2) if args.format == "json" else render_weekly(report)
             if args.write:
                 iso = date.fromisoformat(report["end"]).isocalendar()

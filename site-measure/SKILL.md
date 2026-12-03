@@ -28,8 +28,10 @@ Scripts (Python 3.9+ stdlib; read-only toward every source except `umami_reports
 - `python3 <skill-dir>/scripts/scan.py --project <dir> [--domain <host>] [--format json]`: inventory with
   file:line evidence, framework, phase, and a ready `umami-connect --dry-run` command when the layout is unambiguous.
 - `python3 <skill-dir>/scripts/report.py --domain <host> [--days 7 | --start D --end D] [--daily] [--format json]`:
-  Umami totals with the previous period, top pages, referrers, channels, events, countries. It reads any
-  website registered in Umami, site-kit sites included; only the migration steps are limited to non-kit sites.
+  PVUV (preferred when `~/Projects/pvuv/.hybrid-env.local` is present) or Umami totals with the previous period,
+  top pages, referrers, channels, events, countries, plus PVUV traffic quality (`clean/suspect/bot/crawler`),
+  rule alerts, `bot_category` breakdown, and Cloudflare edge requests vs browser PV. For ad-hoc interactive
+  checks and suspicious-visitor drill-down, prefer the local `pvuv` MCP server directly.
 - `python3 <skill-dir>/scripts/audit.py --project <dir> [--type tool --type app] [--privacy <file>] [--format json]`:
   the project's `track(` / `umami.track(` / `data-umami-event` call sites against the plan for its type
   (from `.sitekit.json`, or `--type`, repeatable): missing required events, naming problems (style,
