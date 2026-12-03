@@ -152,8 +152,9 @@ def change(now, before):
 
 def render(report):
     t, p = report["totals"], report["previous_period"] or {}
+    label = "PVUV report: " if report.get("backend") == "pvuv" else "Umami report: "
     lines = [
-        "Umami report: " + (report["website"]["name"] or "") + " (" + (report["website"]["domain"] or report["website"]["id"]) + ")",
+        label + (report["website"]["name"] or "") + " (" + (report["website"]["domain"] or report["website"]["id"]) + ")",
         "range: " + report["range"]["start"] + " to " + report["range"]["end"] + " (" + report["range"]["timezone"]
         + ", " + str(report["range"]["days"]) + " days)",
         "pageviews " + str(t["pageviews"]) + change(t["pageviews"], p.get("pageviews"))
@@ -181,27 +182,207 @@ def render(report):
     return "\n".join(lines)
 
 
+def _local_day_buckets(start_ms, end_ms, zone):
+    """Return [(YYYY-MM-DD, bucket_start_ms, bucket_end_exclusive_ms), ...] in the given IANA ZoneInfo."""
+    cur_date = datetime.fromtimestamp(start_ms / 1000, tz=timezone.utc).astimezone(zone).date()
+    end_date = datetime.fromtimestamp(max(start_ms, end_ms) / 1000, tz=timezone.utc).astimezone(zone).date()
+    buckets = []
+    while cur_date <= end_date:
+        day_start = int(datetime.combine(cur_date, datetime.min.time(), tzinfo=zone).timestamp() * 1000)
+        next_day_start = int(datetime.combine(cur_date + timedelta(days=1), datetime.min.time(), tzinfo=zone).timestamp() * 1000)
+        lo = max(start_ms, day_start)
+        hi = min(end_ms + 1, next_day_start)
+        if lo < hi:
+            buckets.append((cur_date.isoformat(), lo, hi))
+        cur_date += timedelta(days=1)
+    return buckets
+
+
+def build_pvuv_report(client, website, start_ms, end_ms, limit=10, daily=False, tz_name="UTC"):
+    zone = ZoneInfo(tz_name)
+    site_id = website["id"]
+
+    def period_totals(s_ms, e_ms):
+        tables = client.event_tables(s_ms, e_ms)
+        if not tables:
+            return totals({})
+        unions = " UNION ALL ".join(
+            f"SELECT event, visitor_id, session_id FROM {t} WHERE site_id = ? AND ts >= ? AND ts <= ? AND verdict NOT IN ('bot','crawler')"
+            for t in tables
+        )
+        binds = []
+        for _ in tables:
+            binds.extend([site_id, s_ms, e_ms])
+        ev = (client.sql(
+            f"""SELECT
+                  SUM(CASE WHEN event = 'pageview' THEN 1 ELSE 0 END) AS pageviews,
+                  COUNT(DISTINCT CASE WHEN event = 'pageview' THEN visitor_id END) AS visitors,
+                  COUNT(DISTINCT CASE WHEN event = 'pageview' THEN session_id END) AS visits
+                FROM ({unions})""",
+            binds,
+        ) or [{}])[0]
+        sess = (client.sql(
+            """SELECT
+                 COUNT(*) AS session_count,
+                 SUM(CASE WHEN is_bounce = 1 THEN 1 ELSE 0 END) AS bounces,
+                 SUM(CASE WHEN duration_ms > 0 THEN duration_ms
+                          WHEN last_pageview_at IS NOT NULL AND last_pageview_at > started_at THEN last_pageview_at - started_at
+                          ELSE 0 END) AS total_ms
+               FROM sessions
+               WHERE site_id = ? AND started_at >= ? AND started_at <= ? AND verdict NOT IN ('bot','crawler')""",
+            [site_id, s_ms, e_ms],
+        ) or [{}])[0]
+        pv = int(ev.get("pageviews") or 0)
+        vis = int(ev.get("visitors") or 0)
+        visits = int(ev.get("visits") or 0)
+        sess_n = int(sess.get("session_count") or 0)
+        bounces = int(sess.get("bounces") or 0)
+        total_sec = round(float(sess.get("total_ms") or 0) / 1000)
+        return {
+            "pageviews": pv,
+            "visitors": vis,
+            "visits": visits,
+            "bounces": bounces,
+            "total_seconds": total_sec,
+            "bounce_rate": round(min(bounces, sess_n) / sess_n, 4) if sess_n else None,
+            "avg_visit_seconds": round(total_sec / sess_n) if sess_n else None,
+            "views_per_visit": round(pv / visits, 2) if visits else None,
+        }
+
+    span_ms = max(1, end_ms - start_ms)
+    cur_totals = period_totals(start_ms, end_ms)
+    prev_totals = period_totals(start_ms - span_ms - 1, start_ms - 1)
+
+    report = {
+        "schema": SCHEMA,
+        "backend": "pvuv",
+        "website": {"id": website["id"], "name": website.get("name"), "domain": website.get("domain")},
+        "range": {"start": iso(start_ms, zone), "end": iso(end_ms, zone), "days": round((end_ms - start_ms) / DAY_MS, 2),
+                  "timezone": tz_name},
+        "totals": cur_totals,
+        "previous_period": prev_totals,
+        "top": {},
+    }
+
+    tables = client.event_tables(start_ms, end_ms)
+    if tables:
+        unions = " UNION ALL ".join(
+            f"SELECT event, path, ref_domain, country, visitor_id, session_id, ts FROM {t} WHERE site_id = ? AND ts >= ? AND ts <= ? AND verdict NOT IN ('bot','crawler')"
+            for t in tables
+        )
+        binds = []
+        for _ in tables:
+            binds.extend([site_id, start_ms, end_ms])
+
+        def top_rows(sql_str, q_binds):
+            rs = client.sql(sql_str, q_binds, limit=limit)
+            return [{"value": "(none)" if r.get("k") in (None, "") else str(r["k"]), "count": int(r.get("c") or 0)} for r in rs]
+
+        report["top"]["pages"] = top_rows(
+            f"SELECT path AS k, COUNT(*) AS c FROM ({unions}) WHERE event = 'pageview' GROUP BY path ORDER BY c DESC LIMIT ?",
+            [*binds, limit],
+        )
+        report["top"]["referrers"] = top_rows(
+            f"SELECT ref_domain AS k, COUNT(*) AS c FROM ({unions}) WHERE event = 'pageview' AND ref_domain IS NOT NULL AND ref_domain != '' GROUP BY ref_domain ORDER BY c DESC LIMIT ?",
+            [*binds, limit],
+        )
+        report["top"]["channels"] = top_rows(
+            "SELECT COALESCE(channel, 'direct') AS k, COUNT(*) AS c FROM sessions WHERE site_id = ? AND started_at >= ? AND started_at <= ? AND verdict NOT IN ('bot','crawler') GROUP BY k ORDER BY c DESC LIMIT ?",
+            [site_id, start_ms, end_ms, limit],
+        )
+        reserved = "'pageview','page_leave','page_pulse','outbound_click','identify','form_start','form_submit'"
+        report["top"]["events"] = top_rows(
+            f"SELECT event AS k, COUNT(*) AS c FROM ({unions}) WHERE event NOT IN ({reserved}) GROUP BY event ORDER BY c DESC LIMIT ?",
+            [*binds, limit],
+        )
+        report["top"]["countries"] = top_rows(
+            f"SELECT country AS k, COUNT(DISTINCT visitor_id) AS c FROM ({unions}) WHERE event = 'pageview' GROUP BY country ORDER BY c DESC LIMIT ?",
+            [*binds, limit],
+        )
+        if daily:
+            buckets = _local_day_buckets(start_ms, end_ms, zone)
+            if buckets and tz_name.upper() != "UTC":
+                case_parts = []
+                case_binds = []
+                for day_label, lo, hi in buckets:
+                    case_parts.append("WHEN ts >= ? AND ts < ? THEN ?")
+                    case_binds.extend([lo, hi, day_label])
+                day_expr = "CASE " + " ".join(case_parts) + " END"
+                d_rows = client.sql(
+                    f"""SELECT d,
+                               SUM(CASE WHEN event = 'pageview' THEN 1 ELSE 0 END) AS pv,
+                               COUNT(DISTINCT CASE WHEN event = 'pageview' THEN session_id END) AS visits
+                        FROM (SELECT {day_expr} AS d, event, session_id FROM ({unions}))
+                        WHERE d IS NOT NULL
+                        GROUP BY d ORDER BY d""",
+                    [*case_binds, *binds],
+                )
+            else:
+                d_rows = client.sql(
+                    f"""SELECT strftime('%Y-%m-%d', ts / 1000, 'unixepoch') AS d,
+                               SUM(CASE WHEN event = 'pageview' THEN 1 ELSE 0 END) AS pv,
+                               COUNT(DISTINCT CASE WHEN event = 'pageview' THEN session_id END) AS visits
+                        FROM ({unions}) GROUP BY d ORDER BY d""",
+                    binds,
+                )
+            report["daily"] = [{"date": str(r["d"]), "pageviews": int(r.get("pv") or 0), "visits": int(r.get("visits") or 0)} for r in d_rows]
+    else:
+        for key, _ in DIMENSIONS:
+            report["top"][key] = []
+        if daily:
+            report["daily"] = []
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     target = parser.add_mutually_exclusive_group(required=True)
-    target.add_argument("--domain", help="Website domain registered in Umami")
-    target.add_argument("--website-id", help="Umami website ID")
+    target.add_argument("--domain", help="Website domain registered in PVUV or Umami")
+    target.add_argument("--website-id", help="PVUV site ID or Umami website UUID")
     parser.add_argument("--days", type=int, help="Last N days ending now (default 7)")
     parser.add_argument("--start", help="First day, YYYY-MM-DD (in --timezone)")
     parser.add_argument("--end", help="Last day, YYYY-MM-DD (in --timezone, inclusive)")
     parser.add_argument("--timezone", default="UTC", help="IANA time zone for day boundaries and --daily (default UTC)")
     parser.add_argument("--limit", type=int, default=10, help="Rows per dimension (default 10)")
     parser.add_argument("--daily", action="store_true", help="Add daily pageviews and visits")
+    parser.add_argument("--backend", choices=["auto", "pvuv", "umami"], default="auto")
     parser.add_argument("--format", choices=["text", "json"], default="text")
     args = parser.parse_args()
     if args.days is not None and (args.start or args.end):
         parser.error("use --days or --start/--end, not both")
     try:
         start_ms, end_ms = date_range(args.days, args.start, args.end, zone=zone_for(args.timezone))
-        tool = load_tool()
-        api = tool.Umami()
-        website = find_website(api, tool, args.domain, args.website_id)
-        report = build_report(api, website, start_ms, end_ms, max(1, args.limit), args.daily, args.timezone)
+        pvuv_path = Path(__file__).resolve().parent / "pvuv_client.py"
+        use_pvuv = False
+        pmodule = None
+        if args.backend in ("auto", "pvuv") and pvuv_path.is_file():
+            pspec = importlib.util.spec_from_file_location("site_measure_pvuv", pvuv_path)
+            pmodule = importlib.util.module_from_spec(pspec)
+            pspec.loader.exec_module(pmodule)
+            if pmodule.pvuv_configured():
+                use_pvuv = True
+            elif args.backend == "pvuv":
+                raise ValueError("PVUV backend requested but credentials are missing")
+        report = None
+        if use_pvuv:
+            client = pmodule.PvuvClient()
+            website = None
+            if args.website_id:
+                rows_s = client.sql("SELECT site_id, name, allowed_domains FROM sites WHERE site_id = ?", [args.website_id])
+                if rows_s:
+                    doms = json.loads(rows_s[0].get("allowed_domains") or "[]")
+                    website = {"id": rows_s[0]["site_id"], "name": rows_s[0]["name"], "domain": doms[0] if doms else args.website_id}
+            else:
+                website = client.find_site(args.domain)
+            if website:
+                report = build_pvuv_report(client, website, start_ms, end_ms, max(1, args.limit), args.daily, args.timezone)
+            elif args.backend == "pvuv":
+                raise ValueError("No PVUV site for " + (args.website_id or args.domain))
+        if report is None:
+            tool = load_tool()
+            api = tool.Umami()
+            website = find_website(api, tool, args.domain, args.website_id)
+            report = build_report(api, website, start_ms, end_ms, max(1, args.limit), args.daily, args.timezone)
     except Exception as error:  # ApiError, ValueError, KeyError, OSError: one clear line, no stack trace
         print("Error: " + str(error), file=sys.stderr)
         return 1

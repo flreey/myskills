@@ -161,12 +161,70 @@ class Http:
                     raise RuntimeError("unreachable: " + url.split("?", 1)[0]) from None
 
 
-def load_umami():
+class HybridAnalyticsSource:
+    """Uses PVUV when a domain is registered there, and lazily falls back to Umami otherwise."""
+
+    def __init__(self, pvuv_source, umami_loader):
+        self._pvuv = pvuv_source
+        self._umami_loader = umami_loader
+        self._umami = None
+        self._umami_tried = False
+        self._owners = {}
+
+    def _get_umami(self):
+        if not self._umami_tried:
+            self._umami_tried = True
+            try:
+                self._umami = self._umami_loader()
+            except Exception:  # noqa: BLE001
+                self._umami = None
+        return self._umami
+
+    def website(self, domain):
+        sid = self._pvuv.website(domain)
+        if sid:
+            self._owners[sid] = self._pvuv
+            return sid
+        um = self._get_umami()
+        if um:
+            uid = um.website(domain)
+            if uid:
+                self._owners[uid] = um
+                return uid
+        return None
+
+    def is_complete_snapshot(self, website_id):
+        return bool(getattr(self._owners.get(website_id), "complete_snapshots", False))
+
+    def days(self, website_id, first, last):
+        return self._owners[website_id].days(website_id, first, last)
+
+    def day(self, website_id, start_ms, end_ms):
+        return self._owners[website_id].day(website_id, start_ms, end_ms)
+
+
+def _load_legacy_umami():
     spec = importlib.util.spec_from_file_location("site_measure_report", HERE / "report.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     tool = module.load_tool()
     return UmamiSource(tool.Umami(), tool, module)
+
+
+def load_umami():
+    # Prefer PVUV hybrid VPS when configured (~/Projects/pvuv/.hybrid-env.local or PVUV_SQL_TOKEN)
+    backend = os.environ.get("SITE_MEASURE_BACKEND", "auto").lower()
+    pvuv_path = HERE / "pvuv_client.py"
+    if backend != "umami" and pvuv_path.is_file():
+        pspec = importlib.util.spec_from_file_location("site_measure_pvuv", pvuv_path)
+        pmodule = importlib.util.module_from_spec(pspec)
+        pspec.loader.exec_module(pmodule)
+        if pmodule.pvuv_configured():
+            src = pmodule.PvuvSource()
+            return src if backend == "pvuv" else HybridAnalyticsSource(src, _load_legacy_umami)
+        if backend == "pvuv":
+            raise RuntimeError("SITE_MEASURE_BACKEND=pvuv but PVUV credentials are missing")
+    return _load_legacy_umami()
 
 
 class UmamiSource:
@@ -355,6 +413,11 @@ def upsert(con, site, day, source, values):
                     [(site, day, source, k, float(v)) for k, v in values.items() if isinstance(v, (int, float))])
 
 
+def replace_day(con, site, day, source, values):
+    con.execute("DELETE FROM metrics WHERE site=? AND day=? AND source=?", (site, day, source))
+    upsert(con, site, day, source, values)
+
+
 def series(con, site, source, metric, first, last):
     rows = con.execute("SELECT day, value FROM metrics WHERE site=? AND source=? AND metric=? AND day BETWEEN ? AND ?",
                        (site, source, metric, first.isoformat(), last.isoformat())).fetchall()
@@ -396,11 +459,21 @@ def collect(root, portfolio, sources, days=3, only=None, today=None, log=print):
             try:
                 website = umami.website(domain)
                 if website:  # today is partial; the next run overwrites it
-                    for day, values in umami.days(website, today - timedelta(days=days), today).items():
-                        upsert(con, domain, day, "umami", values)
-                    for back in range(min(days, 8), -1, -1):  # visits need /stats per day; the week is enough
-                        day = today - timedelta(days=back)
-                        upsert(con, domain, day.isoformat(), "umami", {"visits": umami.day(website, *day_ms(day))["visits"]})
+                    daily_map = umami.days(website, today - timedelta(days=days), today)
+                    complete = (
+                        umami.is_complete_snapshot(website)
+                        if hasattr(umami, "is_complete_snapshot")
+                        else bool(getattr(umami, "complete_snapshots", False))
+                    )
+                    for day, values in daily_map.items():
+                        if complete:
+                            replace_day(con, domain, day, "umami", values)
+                        else:
+                            upsert(con, domain, day, "umami", values)
+                    if not complete and not any("visits" in v for v in daily_map.values()):
+                        for back in range(min(days, 8), -1, -1):  # Umami visits need /stats per day; PVUV already includes visits
+                            day = today - timedelta(days=back)
+                            upsert(con, domain, day.isoformat(), "umami", {"visits": umami.day(website, *day_ms(day))["visits"]})
             except Exception as error:  # noqa: BLE001
                 log("umami " + domain + ": " + str(error))
         gsc = sources.get("gsc")
