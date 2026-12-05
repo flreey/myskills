@@ -1,0 +1,7 @@
+interface:
+  display_name: "Context Prune"
+  short_description: "Audit and prune agent-facing prose into code, lints, and tests"
+  default_prompt: "Use $context-prune on this repository: run inventory.py first, classify all agent-facing prose and docs, present the action plan for confirmation, convert enforceable rules into lints/types/tests before deleting prose, and run blinded ablation only if confirmed."
+
+policy:
+  allow_implicit_invocation: false
