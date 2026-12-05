@@ -171,10 +171,10 @@ cp -R prompt-builder ~/.claude/skills/   # 或 ~/.codex/skills/
 ## 目录结构约定
 
 ```
-<skill-name>/                # 目录名必须 == SKILL.md frontmatter 里的 name
+<skill-name>/                # 目录名必须 == SKILL.md frontmatter 里的 name（由 scripts/lint-skills.py 校验）
 ├── SKILL.md                 # 必需，YAML frontmatter（name + description）+ 指令正文
+├── agents/openai.yaml       # 可选，Codex UI 元数据与显式调用策略（allow_implicit_invocation）
 ├── README.md                # 可选，给人看的说明
-├── AGENTS.md                # 可选，给 Codex 的额外提示
 ├── scripts/                 # 可选，CLI 脚本
 ├── references/              # 可选，长文档 / 模板 / 参考资料（按需加载）
 └── assets/                  # 可选，模板 / 图片

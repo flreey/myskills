@@ -49,8 +49,7 @@
 ```
 overseas-micro-product-scout/
 ├── SKILL.md          # 主入口，加载它即可
-├── README.md         # 本文件
-└── AGENTS.md         # Codex CLI 专用补丁
+└── README.md         # 本文件
 ```
 
 ## 安装

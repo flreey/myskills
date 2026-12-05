@@ -69,8 +69,7 @@ A copy-ready prompt with:
 
 ```
 prompt-builder/
-├── SKILL.md                    # main skill instructions (auto-loaded)
-├── AGENTS.md                   # Codex-style usage hint
+├── SKILL.md                    # main skill instructions
 ├── README.md                   # this file
 └── references/
     └── templates/

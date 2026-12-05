@@ -210,3 +210,4 @@ git status  # should match pre-review state
 - ❌ `--output-format text` then trying to parse the result as JSON → returns plain text. Use `json` if you want `.result` / `.usage`.
 - ❌ Treating `--max-budget-usd` / `--no-session-persistence` / `--add-dir` as required — they are tuning knobs, not safety boundaries. Only add when the recipe actually needs them.
 - ❌ `--effort max` by default → 5–10x cost for marginal gain.
+- ❌ Asking Claude to resume a Codex session, passing `~/.codex/` paths, or saying "review the plan I just made" without embedding the plan content → Claude has a separate session store and cannot read Codex's conversation history.

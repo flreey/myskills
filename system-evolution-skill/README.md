@@ -25,7 +25,6 @@ Use it for:
 ```text
 system-evolution-skill/
 ├── SKILL.md
-├── AGENTS.md
 ├── README.md
 ├── templates/
 │   ├── system-map.md
