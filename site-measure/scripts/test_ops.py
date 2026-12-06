@@ -139,6 +139,17 @@ class LoopTest(unittest.TestCase):
         self.assertIn("tools.io", text)
         self.assertIn("数据接入问题", text)
 
+    def test_check_without_umami_reports_uses_live_events(self):
+        home = Home([{"domain": "fresh.io", "types": ["tool"], "stage": "validate", "sells": True}])
+        sources = home.sources(FakeUmami(traffic(3, visitors=5, generate=4, copy=2)))
+        results = ops.check(home.root, home.portfolio, sources, today=TODAY)
+        by = {(r["site"], r["source"], r["item"]): r for r in results}
+        self.assertNotIn(("fresh.io", "umami", "spec"), by)
+        self.assertEqual(by[("fresh.io", "umami", "event:core_start")]["status"], "ok")
+        self.assertEqual(by[("fresh.io", "umami", "event:takeaway")]["status"], "ok")
+        self.assertEqual(by[("fresh.io", "umami", "event:paid")]["status"], "warn")
+        self.assertNotIn("umami-reports.json", by[("fresh.io", "umami", "event:paid")]["detail"])
+
     def test_small_sample_and_demand_bottleneck(self):
         home = Home([{"domain": "tiny.io", "types": ["tool"], "stage": "validate"}])
         sources = home.sources(FakeUmami(traffic(10, visitors=3, generate=2, copy=1)))

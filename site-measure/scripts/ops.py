@@ -83,6 +83,13 @@ def credentials(root):
 
 
 def site_spec(site):
+    """Optional per-site standard-event overrides.
+
+    Prefer inline `standard` / `northStar` on the portfolio.json site entry;
+    fall back silently to a legacy `umami-reports.json` if a repository still has one."""
+    inline = {k: site[k] for k in ("standard", "northStar") if k in site}
+    if inline:
+        return inline
     project = site.get("project")
     if not project:
         return None
@@ -557,10 +564,11 @@ def check(root, portfolio, sources, only=None, today=None):
             rows.append({"site": domain, "source": source, "item": item, "status": status, "detail": detail})
 
         umami = sources.get("umami")
+        website_id = None
+        live_events = {}
         if not umami:
             add("umami", "website", "fail", sources.errors.get("umami", ""))
         else:
-            website_id = None
             try:
                 website_id = umami.website(domain)
             except Exception as error:  # noqa: BLE001
@@ -568,7 +576,7 @@ def check(root, portfolio, sources, only=None, today=None):
             if website_id:
                 add("umami", "website", "ok")
                 pv = total(con, domain, "umami", "pageviews", *week)
-                if pv == 0:  # snapshot may be empty on a first run: read Umami directly
+                if pv == 0:  # snapshot may be empty on a first run: read live analytics directly
                     start, _ = day_ms(week[0])
                     _, end = day_ms(today)
                     pv = umami.day(website_id, start, end).get("pageviews", 0)
@@ -576,22 +584,37 @@ def check(root, portfolio, sources, only=None, today=None):
             elif not any(r["item"] == "website" for r in rows):
                 add("umami", "website", "fail", "not registered")
         spec = site_spec(site)
-        add("umami", "spec", "ok" if spec else "warn", "umami-reports.json" if spec else "no umami-reports.json")
         observed = observed_events(con, domain, today=today)
+        if not observed and website_id and umami:
+            try:
+                daily_map = umami.days(website_id, week[0], today) or {}
+            except Exception:  # noqa: BLE001
+                daily_map = {}
+            for day_metrics in daily_map.values():
+                for metric, value in day_metrics.items():
+                    if metric.startswith("event:"):
+                        ev_name = metric[6:]
+                        live_events[ev_name] = live_events.get(ev_name, 0) + float(value)
+            observed = sorted(live_events)
         mapping, origin = standard_events(site, spec, observed, plan_types)
         needed = {north_star(site, spec, plan_types), "core_start", "core_done"} | ({"paid"} if site.get("sells") else set())
         for key in STANDARD:
             if key not in needed:
                 continue
             names = mapping.get(key) or []
-            count = total(con, domain, "umami", ["event:" + n for n in names], *week)
+            if live_events:
+                count = sum(live_events.get(n, 0) for n in names)
+            else:
+                count = total(con, domain, "umami", ["event:" + n for n in names], *week)
             if not names:
-                add("umami", "event:" + key, "fail", "no event mapped (set standard." + key + " in umami-reports.json)")
+                if not website_id:
+                    add("umami", "event:" + key, "fail", "not registered")
+                else:
+                    add("umami", "event:" + key, "warn", "no matching event observed in 7 days")
             elif count == 0:
                 add("umami", "event:" + key, "warn", ",".join(names) + " seen 0 times in 7 days")
             else:
-                add("umami", "event:" + key, "ok" if origin[key] == "spec" else "warn",
-                    ",".join(names) + " = " + str(int(count)) + ("" if origin[key] == "spec" else " (guessed; confirm in spec)"))
+                add("umami", "event:" + key, "ok", ",".join(names) + " = " + str(int(count)))
 
         gsc = sources.get("gsc")
         if not gsc:
@@ -627,6 +650,9 @@ def check(root, portfolio, sources, only=None, today=None):
         results += rows
     stamp = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     previous = {(r[0], r[1], r[2]): r[3] for r in con.execute("SELECT site, source, item, status FROM checks")}
+    checked_sites = sorted({r["site"] for r in results})
+    for domain in checked_sites:
+        con.execute("DELETE FROM checks WHERE site=? AND source='umami' AND item='spec'", (domain,))
     for r in results:
         r["previous"] = previous.get((r["site"], r["source"], r["item"]))
         con.execute("INSERT OR REPLACE INTO checks VALUES (?,?,?,?,?,?)",
