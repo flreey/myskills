@@ -34,6 +34,8 @@ description: 站长自己的 Clerk 上线标准：site-kit app 站的登录从�
 ```bash
 curl -s https://clerk.<apex>/.well-known/jwks.json > jwks.json
 node -e 'const c=require("crypto"),j=require("./jwks.json");process.stdout.write(c.createPublicKey({key:j.keys[0],format:"jwk"}).export({type:"spki",format:"pem"}))'
+# 必检 JWKS RSA 位宽：2026-12 起 Clerk 新生产实例多为 RSA-3072；若输出 >=3072，必须核对 src/kit/app/auth.ts 已走 WebCrypto SPKI verifyJwt（旧 verifyToken 会全员报 invalid_token）
+node -e 'const j=require("./jwks.json");console.log("RSA bits:", Buffer.from(j.keys[0].n,"base64url").length*8)'
 ```
 
 ## 部署时的坑：本地 `.env` 会盖掉 pk_live
@@ -61,4 +63,5 @@ curl -s https://<apex>/ | grep -o 'pk_live_[A-Za-z0-9]*'   # 必须是 pk_live_
 | 只有测试用户能用 Google 登录 | Google Auth Platform 还是 Testing，要 Publish app |
 | 线上页面是 pk_test | 本地 `.env` 盖掉了配置，见上面的部署命令 |
 | Worker 日志提示账户没有 email，Checkout 让买家手填邮箱 | 会话令牌没加 email 声明 |
+| 线上登录后 `/api/app/me` 报 `invalid_token`、D1 `kit_users` 一直为 0 | Clerk 生产 JWKS 为 RSA-3072 而站点 `auth.ts` 仍在用旧版 `verifyToken({ jwtKey })`；同步 `site-kit` WebCrypto SPKI `verifyJwt` 补丁并核对生产 D1 落库 |
 | Stripe 里一个 Checkout Session 都没有、D1 没有用户 | 用户根本没登录成功：先查登录链路，不是 Stripe 的问题 |

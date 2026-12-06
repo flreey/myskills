@@ -34,7 +34,7 @@
 | 项 | 标准 |
 |---|---|
 | 定价币种 | USD |
-| 打款 | 自动、每周一，最低余额 $50（ToHD）。最低余额的币种跟默认结算币种走：先把 USD 设为默认再填，否则填进去的是 HK$50 |
+| 打款 | 自动、每周一，最低余额 **$10**（站长 2026-12-06 定，旧站 ToHD 为 $50）。最低余额的币种跟默认结算币种走：先把 USD 设为默认再填，否则填进去的是 HK$10 |
 | 结算 | 汇丰香港美元账户收款，默认结算币种 USD。顺序：Settlement and transfer rules → Add settlement currency 勾 USD → Linked accounts → USD → Add bank account（会先要求邮件验证，再要登录密码或验证器码，这两步站长输）→ USD 一行 Row actions → Make default currency。建账户时能沿用的那个汇丰账户是 **HKD**。激活后 Settings → Linked accounts → USD → Add bank account：汇丰是多币种账户，美元和港币**同一个账号**；银行选 `[004]`（不是 `[828] USD Clearing`），分行选账号前 3 位，账号填后 9 位、不带横线，户名和港币账户一致。再到 Settlement and transfer rules → USD → Make default currency（MissedByAI 2026-11-22） |
 | 价格 | 不含税：`tax_behavior=exclusive`，目录 `taxBehavior: 'exclusive'` |
 | 税码 | `txcd_10105001`（AIaaS Cloud Based Personal Use），所有商品 |
