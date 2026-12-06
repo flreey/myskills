@@ -97,3 +97,6 @@ description: 单站点数据驱动精细化运营自闭环（Phase 1 多源复�
 1. 在站点 `docs/ops/heartbeat.md` 写入薄 Profile：声明 `executionMode`（`mode_b` 或 `mode_a`）、北极星、车道、红线路径、以及各命令映射（`loopStatusCmd`、`dailyDataCmds`、`weeklyDataCmds`、`checkPathsCmd`、`testCmd`、`deployCmd`、`smokeCmd`、`notifyCmd`）。
 2. 在 T3 创建 **1 个**每日定时任务（`freshSession: true`），Prompt 仅写 3–5 行薄壳：指向 `site-ops` Skill + 本仓库 `docs/ops/heartbeat.md`。
 3. 在本机 `~/Library/LaunchAgents/` 配 1 个每 2 小时运行的零 LLM 健康与资损哨兵 plist。
+4. **反漂移与可执行闭环铁律**（适用于全部站点运营、外链及社区引流定时任务）：
+   - 每次非空汇报必须固定包含两栏：① **当前距唯一业务北极星的进度**；② **1–3 条可直接授权落地的下一步行动方案**（写明具体改什么、在哪改、预期效果），禁止只报流水账把思考负担丢回站长。
+   - **禁止以过程动作替代北极星**：养号、刷帖、攒 Karma、抓数据等前置手段一旦偏离最终业务转化/引流目标，必须立即纠偏或止损，绝不为了“让自动化每天有事干”制造伪工作。
