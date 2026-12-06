@@ -23,7 +23,7 @@ Token 解析优先级：当前项目 `.env`（支持单项目限定域名 Key）
      - 正式审计 / 复测：`mba wait <scanId> kind=audit`（总上限 **30 分钟** / 无进展 **10 分钟** 熔断）
    - 后台监控退出唤醒后按结果处理：
      - `outcome = "awaiting_review"`（退出码 `0`）→ 直接用返回的 `scan.review` 对照源码校准卡片并跑 `confirm_audit dryRun=true` 报价，**汇报所需积分请站长确认**；
-     - `outcome = "done"`（退出码 `0`）→ 自动拉取结果/改法（`mba site` / `mba changes`）并通知站长继续下一步；
+     - `outcome = "done"`（退出码 `0`）→ 自动拉取 `mba site` / `mba changes`；若完成的是复测（`retest`），先按第二节第 3 步输出「改动成效与归因简报」，再通知站长继续下一步；
      - `outcome = "failed"`（退出码 `0`）→ 立即汇报错误原因，给出 `manage_scan(resume)` 或 `cancel` 选项请站长拍板；
      - `outcome = "canceled"`（退出码 `0`）→ 汇报扫描已取消及退回积分情况，不再尝试 `resume` 或 `cancel`，按 `mba site` 当前状态决定是否新开任务；
      - `outcome = "timeout"` / `"stalled"`（退出码 `124`）、`"network_error"` / `"error"`（退出码 `1`）、缺 Token（退出码 `2`）、进程被中断（退出码 `130`/`143`）或任何非预期/无 JSON 输出 → **严禁自动重新挂起无限续等**！立刻向站长汇报退出原因、最后阶段与进度百分比，并说明本地中断/超时不会取消远端扫描，由站长决定继续查状态还是取消。
@@ -41,6 +41,8 @@ mba goals <domain>                  # 盘点所有目标（goalId/status/isActiv
 mba site <domain> goalId=<goalId>   # 读取当前目标的精确 next.step、activeScan 与 next.expand
 mba account                         # 查余额与单价
 ```
+- **入口进度简报**：先用 2–3 行向站长汇报现状——当前 `next.step`、活跃扫描或上次运行时间、`needs` 分布（`named` / `namedInPart` / `notNamed`）、已改与生效数（`changes.marked` / `changes.namedNow`），若处于 `wait` 写出 `next.checkWorthItAfter` 具体到期日。
+- **漏标 `mark_fixed` 自检**：若处于 `fix` 且存在未标已改页面，快速对照本地近期 `git log` 与公网页面实况；如确认某页已改完部署生效却漏调 `mark_fixed`，先核验线上内容再补标，避免重复改页或白推迟 7 天复测。
 - **单默认目标**：只有 1 个 `default` 目标时，可省略 `goalId` 直接按 `next.step` 推进。
 - **多目标站点**：存在 ≥2 个活跃目标时，先向站长简报各目标状态；若站长指定了目标则锁定该 `goalId`，未指定时优先推进 `isActiveGoal: true`（或有 `fix` / `confirm` / `retest` 待办的目标），**后续所有读写命令都必须显式带 `goalId=<目标>`**，且改页前核对 `sharedWithGoals` 撞页提醒，避免改坏另一目标的主落地页。
 
@@ -58,6 +60,15 @@ mba account                         # 查余额与单价
 | `fix` | 跑 `mba changes <domain> goalId=<g> changed=false` 拿按页改法并留意 `sharedWithGoals` 撞页提醒（必要时 `mba question <domain> <id> goalId=<g>` 看完整竞品证据与 `sourceType`）→ 不做的需求用 `set_need_aside` / `batch_mute_needs` 移出或批量静默 → 改代码、跑测、部署到公网并实测验证生效 → `mba mark-fixed <domain> goalId=<g> page=<path>` → **立即重查 `mba site <domain> goalId=<g>` 确认下一项（继续改下一页，或自动转入 `wait` / `expand`）**。 |
 | `retest` | 改后满 7 天：先 `mba call start_retest domain=<d> pending=true dryRun=true` 看报价并请站长确认 → 带 `maxCredits` 和 `idempotencyKey` 开跑后后台异步挂 `mba wait <scanId> kind=audit` 等待自动唤醒（或用 `configure_auto_retest` 配每周自动复测）。 |
 | `wait` / `done` / `expand` | 循环永不为空：说明附带状态（等待满 7 天或已全被提到），按 `next.expand[0]` 顺序推进：<br>1. `refix`：改过复测仍未提到 → 查 `question` 证据换策略（转站外或重写页面）<br>2. `offsite`：站外榜单/评测页 → 站长上榜后 `mark_offsite_listed`（必须用 `get_site.beListedOn` 里的 `off-...` id）<br>3. `pages`：`mba missing <domain> section=worth` → 建页部署上线 → 用 `start_retest` 的 `add: [{"text":"...","page":"/new-path"}]` 抽查并接回跟踪线<br>4. `audit`：`start_audit` 先 `dryRun=true` 报价后沿用/微调卡片开新审计<br>5. `features`：`mba missing <domain> section=adjacent` → 汇总给站长拍板，回写 `decide_feature`（`choice`: `"yes"` / `"no"` / `"later"` / 显式 `null` 清除） |
+
+3. **复测验收：自动输出「改动成效与归因简报」（L2 可见度验证）**：
+   - **触发时机**：本轮 `start_retest` 经 `mba wait` 返回 `done`，或入口自检发现服务端已完成新一轮复测（含 `configure_auto_retest` 自动复测）。
+   - **成效汇总**：结合 `mba site` 的 `changes`（`marked` / `namedNow`）、`next.expand` 的 `refix` 与 `mba questions <domain> status=all`，向站长列出本轮改过需求的 **Before → After 结果**（转 `named` 已生效、转 `named_in_part`、仍未提到进入 `refix`）。
+   - **未生效项归因**：对 `refix` 需求调 `mba question <domain> <needId>` 读最新回答，直接区分三类根因并给出下步改法：
+     - `searched_not_found`：核对公网是否生效与引擎是否重抓/收录，或标题用词偏离 `chatgptSearchedFor` → 调整标题/补收录；
+     - `read_not_named`：ChatGPT 已读到本站但仍推竞品 → 对照 `recommendedInstead` 补强首屏硬条件与证据；
+     - 仅引用第三方榜单/对比页 → 转 `offsite` 榜单上榜，不再死磕官网文案。
+   - **长周期衔接**：首次完成一轮 `mark_fixed` 且 `monitor.active !== true` 时，主动询问站长是否用 `configure_auto_retest`（先 `dryRun=true` 报价）开启按周自动复测，省去人工记 7 天；AI 引荐流量、GSC 与转化等真实业务归因（L3）交由 `site-ops` 周度复盘，不混入本 Skill。
 
 ---
 
