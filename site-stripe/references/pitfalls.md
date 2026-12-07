@@ -26,3 +26,4 @@
 | `.sitekit/stripe-sandbox.env` 出现在 git status 里 | kit 的 gitignore 只忽略 `.sitekit/secrets.env`：沙盒密钥并进 `.dev.vars` 后删掉这个文件 |
 | 先上线不卖时 `kit:secrets` / 部署预检要求 Stripe 密钥 | 有商品 `offered` 就要求。写占位值，见 standard.md「上线顺序」第 2 步 |
 | 正式 key 写进了 `.env` | `.env` 会被 Astro 构建读取，而且容易混进部署。移到 `.sitekit/secrets.env`（600，git 忽略），从 `.env` 删掉 |
+| 组织新建香港账户弹窗没有「Use existing account information」且「账户代表」为空 | 2026-12-07 GFXMint（组织 14 账户）实测 Stripe 已不再展示旧版跨账户复制复选框。先检查账户切换器避免多建同名空壳；只要账户在 `flreey` 组织下、国家为香港且向导顶部标注「共享法律实体」，直接沿用该账户，由 AI 先配完所有非敏感项，把「账户代表」一页停给站长亲手填完提交即可（不要盲目弃用重建） |

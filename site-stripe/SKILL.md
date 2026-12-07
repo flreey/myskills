@@ -27,7 +27,7 @@ description: 站长自己的 Stripe 上线标准：每个站在 Stripe 组织 fl
 ## 开始前必做
 
 1. **先读 [standard.md](references/standard.md)，再动后台。** RemoveVocals（2026-11-27）的第一个会话没加载本技能：先在组织外建了美国账户（只能弃用），重建时没选「Use existing account information」，结果主体单独验证、事后又被要求补证件，税码也写成了 `txcd_10103000`。
-2. 建账户只走一条路：账户切换器 → Create account → **Create an account in your organization** → Hong Kong SAR China → **Use existing account information**（共享主体 + 汇丰收款账户）。看不到这个选项就停下问站长，不要从头填个人信息。
+2. 建账户前先在账户切换器搜一遍站名，避免重复建多个同名未激活空壳。新建走组织路径：账户切换器 → Create account → **Create an account in your organization** → Hong Kong SAR China → 若页面展示 **Use existing account information** 则勾选（共享主体 + 汇丰收款账户，不沿用 Public details / Branding）。**2026-12-07 实测（GFXMint，组织 14 账户）**：Stripe 组织新建弹窗及 `link-accounts` 可能已不再提供跨账户沿用勾选项；只要账户归属组织 `flreey`、国家为香港且激活页顶部显示「共享法律实体」，**直接沿用当前账户**（AI 先配齐客服电话、账单名、时区、Branding、Radar Lite、关闭 Climate 等全部非敏感项，再把「账户代表」停给站长亲手填一次即可），**不要盲目弃用重建**。
 
 ## 先看现状
 

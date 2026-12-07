@@ -6,7 +6,7 @@
 
 | 项 | 标准 | 说明 |
 |---|---|---|
-| 账户归属 | 每个站一个独立账户，建在 Stripe 组织 **flreey** 下 | 账户切换器 → Create account → **Create an account in your organization** → 账户名 = 站名、Country of operation 选 **Hong Kong SAR China**（默认是 United States，必须改）→ Use existing account information：Management and ownership 选共享主体，Payout bank account 选汇丰，Public account details 和 branding **不沿用**（用站点自己的）。建好后激活向导只剩网站、行业和描述、客服电话、账单显示名、Radar、Tax、Climate 几步（MissedByAI `acct_1UebAwLMjmgCi0WG`，2026-11-22） |
+| 账户归属 | 每个站一个独立账户，建在 Stripe 组织 **flreey** 下 | 建号前先搜站名防重复空壳。账户切换器 → Create account → **Create an account in your organization** → 账户名 = 站名、Country of operation 选 **Hong Kong SAR China**（默认是 United States，必须改）→ 若展示 Use existing account information：Management and ownership 选共享主体，Payout bank account 选汇丰，Public account details 和 branding **不沿用**（用站点自己的）（MissedByAI `acct_1UebAwLMjmgCi0WG`，2026-11-22）。**2026-12-07 实测（GFXMint `acct_1UjwHHPz2YOQEvae`，组织 14 账户）**：新建弹窗可能不再展示「Use existing account information」复选框；若账户已在组织 `flreey` 下、国家为香港且向导顶部提示「共享法律实体」，直接沿用该账户（先由 AI 填完非敏感项，仅留「账户代表」由站长补填一次并提交），不再重复新建空壳 |
 | 国家 | **香港** | 账户国家建好后不能改。在组织外单独建的账户默认是美国，激活向导里 Business location 是灰的，只能弃用重建（MissedByAI 2026-11-22 踩过） |
 | 法律主体 | 沿用组织里已验证的共享主体（和 SFXMint、ToHD 同一个） | 建账户时选沿用已有主体，主体、负责人、证件不再重填。改共享主体的资料会影响所有账户 |
 | 沙盒 | 在这个账户里建「<站名> sandbox」，一直留作测试 | 沙盒价格和正式价格用同一组 lookup key |
