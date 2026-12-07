@@ -16,7 +16,7 @@ description: 站长自己的 Stripe 上线标准：每个站在 Stripe 组织 fl
 | 谁 | 做什么 |
 |---|---|
 | **只能站长** | 验证器 App 6 位码、Stripe 登录密码、上传身份证件、激活向导最后的「Agree and submit」、真实付款、退款审批、付费选项（Radar 付费档、Climate、Tax 订阅） |
-| **AI 做，站长点保存** | 银行账户表单（站长给出账号，AI 选银行、分行、填账号，**户名留给站长**，停在保存按钮前） |
+| **AI 做，站长点保存** | 银行账户表单（优先直接读取本机 `600` 权限私密文件 `~/.config/site-stripe/owner.local.json` 里的香港汇丰 `[004]` 拆段参数与户名、香港标准英文地址、默认客服电话与邮箱转发目标，**不再每次向站长重复索要**；站长已授权自动填写并保存，严禁将文件内任何账号/户名/电话写入仓库、日志、截图或回复全文） |
 | **AI 直接做** | 激活向导和 Settings 里的非敏感项（行业、描述、网站、Public details、账单显示名和缩写、后台时区统一设为 `Asia - Hong Kong`、Radar Lite、Tax 跳过、Climate 不开、打款周期、结算币种、Managed Payments 设置、品牌）；点 Send verification，并在 Gmail 里**只搜** `from:stripe.com newer_than:1d` 打开那封验证邮件的链接；沙盒 Secret key 自己从后台复制出来用；跑 `stripe_launch.py` |
 | **AI 做，但要站长在对话里同意** | 正式（live）Secret key：同意后 AI 在后台新建或复制，存进 600 权限的临时文件跑脚本，两个密钥只落在 `.sitekit/secrets.env`（git 忽略），**不放 `.env`**（构建会读它），用完删临时文件；写 Worker 密钥和部署（按 site-kit 授权规则） |
 
