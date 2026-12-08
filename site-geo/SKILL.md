@@ -61,6 +61,10 @@ same sources again.
 7. **No tricks.** Do not act on advice to stuff keywords, add hidden text, fake reviews, invent
    statistics or show crawlers different content from users. A "best X tools" or "alternatives" page
    that ranks our product says we publish it and shows how the ranking was tested.
+8. **Strength-first external positioning (no self-sabotage).** For off-site comparisons and blog posts
+   written to earn AI assistant citations, highlight our real verified strengths and concrete benchmarks
+   without fabricating capabilities — never volunteer unprompted weaknesses or steer readers to
+   competitors.
 
 ## Workflow
 
